@@ -180,7 +180,8 @@ jobs:
       - name: Open conflict issue
         if: failure() && steps.rebase.outputs.conflict == 'true'
         env:
-          GH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
+          # github.token: SYNC_PUSH_TOKEN (a PAT) has no Issues permission
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh issue create \
             --title "Upstream sync conflict on $BRANCH" \
@@ -208,7 +209,8 @@ jobs:
       - name: Open safety violation issue
         if: failure() && steps.safety_check.outputs.safety_violation == 'true'
         env:
-          GH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
+          # github.token: SYNC_PUSH_TOKEN (a PAT) has no Issues permission
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh issue create \
             --title "Safety code modification detected on $BRANCH — push blocked" \
@@ -237,7 +239,8 @@ jobs:
       - name: Open submodule reachability issue
         if: failure() && steps.submodule_check.outputs.submodule_violation == 'true'
         env:
-          GH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
+          # github.token: SYNC_PUSH_TOKEN (a PAT) has no Issues permission
+          GH_TOKEN: ${{ github.token }}
         run: |
           gh issue create \
             --title "Unreachable submodule pin on $BRANCH — push blocked" \
