@@ -287,12 +287,12 @@ class DeviceSP:
 
   @staticmethod
   def set_onroad_brightness(_ui_state, awake: bool, cur_brightness: float, auto_floor: float, backlight_min: float) -> float:
-    """The onroad brightness setting applied to the auto brightness. auto_floor is upstream's own lowest
-    auto level: an alert never shows darker than that, whatever the setting or the timer."""
+    """Apply the onroad brightness setting, with a floor for a visible road-edge warning."""
     if not awake or not _ui_state.started:
       return cur_brightness
 
-    if _ui_state.sm['selfdriveState'].alertSize != log.SelfdriveState.AlertSize.none:
+    alert = _ui_state.sm['selfdriveState']
+    if alert.alertType == "laneChangeRoadEdge/warning" and alert.alertSize != log.SelfdriveState.AlertSize.none:
       return max(auto_floor, cur_brightness)
 
     if _ui_state.onroad_brightness_timer != 0:
