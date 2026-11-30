@@ -16,6 +16,7 @@ concurrency:
 env:
   UPSTREAM_URL: https://github.com/sunnypilot/sunnypilot.git
   BRANCH: hkg-angle-steering-2025
+  PATCH_BRANCH: codex/hkg-angle-steering-2025-patches
   GIT_LFS_SKIP_SMUDGE: "1"
 
 jobs:
@@ -30,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ env.BRANCH }}
+          ref: ${{ env.PATCH_BRANCH }}
           fetch-depth: 0
           sparse-checkout: openpilot/selfdrive/ui/sunnypilot
           # A repo-scoped HTTPS token can also publish upstream workflow-file changes.
@@ -39,6 +40,8 @@ jobs:
       - name: Find upstream and verify the three fork commits
         id: refs
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add upstream "$UPSTREAM_URL"
           git fetch --no-tags --filter=blob:none upstream "refs/heads/$BRANCH:refs/remotes/upstream/$BRANCH"
           old=$(git rev-parse HEAD)
@@ -50,6 +53,7 @@ jobs:
             exit 1
           fi
           echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "device=$(git rev-parse "refs/remotes/origin/$BRANCH")" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
 
@@ -59,8 +63,6 @@ jobs:
           BASE: ${{ steps.refs.outputs.base }}
           UPSTREAM: ${{ steps.refs.outputs.upstream }}
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git rebase --reapply-cherry-picks --empty=stop --onto "$UPSTREAM" "$BASE"
 
       - name: Verify only the brightness files differ from upstream
@@ -91,12 +93,20 @@ jobs:
             git -C "$probe" fetch -q --no-tags --depth=1 --filter=tree:0 "$url" "$new_sha"
           done < "$RUNNER_TEMP/submodule-changes"
 
-      - name: Publish the device branch
+      - name: Publish the patch stack and a fast-forward device update
         env:
           OLD: ${{ steps.refs.outputs.old }}
+          DEVICE: ${{ steps.refs.outputs.device }}
         run: |
-          # LFS objects are already hosted by upstream. Publish the Git pointers.
-          git push --no-verify --force-with-lease="refs/heads/$BRANCH:$OLD" origin "HEAD:refs/heads/$BRANCH"
+          # The custom installer clones at depth 1. Give each new tree just the previous device commit as its parent.
+          tree=$(git rev-parse 'HEAD^{tree}')
+          release=$DEVICE
+          if [[ $tree != "$(git rev-parse "$DEVICE^{tree}")" ]]; then
+            release=$(git commit-tree "$tree" -p "$DEVICE" -m "Update 3X to $(git rev-parse --short HEAD)")
+          fi
+          git push --atomic --no-verify \
+            --force-with-lease="refs/heads/$PATCH_BRANCH:$OLD" --force-with-lease="refs/heads/$BRANCH:$DEVICE" \
+            origin "HEAD:refs/heads/$PATCH_BRANCH" "$release:refs/heads/$BRANCH"
 
       - name: Report a failed sync
         if: failure()
