@@ -76,14 +76,21 @@ jobs:
             ':(exclude)openpilot/selfdrive/ui/sunnypilot/ui_state.py' \
             ':(exclude)openpilot/selfdrive/ui/sunnypilot/tests/test_onroad_brightness.py'
 
-      - name: Check updated submodule pins on their configured remotes
-        if: steps.refs.outputs.base != steps.refs.outputs.upstream
+      - name: Prepare the device tree and check changed submodule pins
+        id: device_tree
         env:
-          OLD: ${{ steps.refs.outputs.old }}
+          DEVICE: ${{ steps.refs.outputs.device }}
         run: |
+          # Upstream c519260 mistyped one digit of the official HKG opendbc commit.
+          if [[ $(git rev-parse --verify -q HEAD:opendbc_repo) == 07864bd7126c90e7ba68df96c244ed4a21d508a5 ]]; then
+            git update-index --cacheinfo 160000,07864bd7196c90e7ba68df96c244ed4a21d508a5,opendbc_repo
+          fi
+          tree=$(git write-tree)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
           probe="$RUNNER_TEMP/submodule-check"
           git init -q --bare "$probe"
-          git diff --raw --no-renames --abbrev=40 "$OLD" HEAD > "$RUNNER_TEMP/submodule-changes"
+          git diff --raw --no-renames --abbrev=40 "$DEVICE" "$tree" > "$RUNNER_TEMP/submodule-changes"
           while read -r old_mode new_mode old_sha new_sha status path; do
             [[ "$new_mode" == 160000 ]] || continue
             url_key=$(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | \
@@ -97,12 +104,12 @@ jobs:
         env:
           OLD: ${{ steps.refs.outputs.old }}
           DEVICE: ${{ steps.refs.outputs.device }}
+          TREE: ${{ steps.device_tree.outputs.tree }}
         run: |
           # The custom installer clones at depth 1. Give each new tree just the previous device commit as its parent.
-          tree=$(git rev-parse 'HEAD^{tree}')
           release=$DEVICE
-          if [[ $tree != "$(git rev-parse "$DEVICE^{tree}")" ]]; then
-            release=$(git commit-tree "$tree" -p "$DEVICE" -m "Update 3X to $(git rev-parse --short HEAD)")
+          if [[ $TREE != "$(git rev-parse "$DEVICE^{tree}")" ]]; then
+            release=$(git commit-tree "$TREE" -p "$DEVICE" -m "Update 3X to $(git rev-parse --short HEAD)")
           fi
           git push --atomic --no-verify \
             --force-with-lease="refs/heads/$PATCH_BRANCH:$OLD" --force-with-lease="refs/heads/$BRANCH:$DEVICE" \
