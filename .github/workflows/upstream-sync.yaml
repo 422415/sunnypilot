@@ -3,6 +3,7 @@ name: Upstream Sync
 on:
   schedule:
     - cron: "51 13 * * *"
+    - cron: "37 19 * * *"
   workflow_dispatch:
 
 permissions:
