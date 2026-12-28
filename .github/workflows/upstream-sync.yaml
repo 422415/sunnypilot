@@ -22,7 +22,7 @@ env:
 
 jobs:
   sync:
-    name: Sync the 3X brightness branch
+    name: Sync 3X brightness and Curve Preview
     if: github.repository == '422415/sunnypilot' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     environment: upstream-sync
@@ -34,11 +34,14 @@ jobs:
         with:
           ref: ${{ env.PATCH_BRANCH }}
           fetch-depth: 0
-          sparse-checkout: openpilot/selfdrive/ui/sunnypilot
+          sparse-checkout: |
+            openpilot/selfdrive/ui/sunnypilot
+            openpilot/common
+            openpilot/sunnypilot/modeld_v2
           # A repo-scoped HTTPS token can also publish upstream workflow-file changes.
           token: ${{ secrets.SYNC_PUSH_TOKEN || github.token }}
 
-      - name: Find upstream and verify the three fork commits
+      - name: Find upstream and verify the four fork commits
         id: refs
         run: |
           git config user.name "github-actions[bot]"
@@ -49,8 +52,8 @@ jobs:
           upstream=$(git rev-parse "refs/remotes/upstream/$BRANCH")
           base=$(git merge-base "$old" "$upstream")
           git log --oneline "$base..$old"
-          if [[ $(git rev-list --count "$base..$old") != 3 || $(git log --format=%s "$base..$old" | grep -c '^fork-patch: ') != 3 ]]; then
-            echo "::error::Expected exactly three fork-patch commits above the common upstream base."
+          if [[ $(git rev-list --count "$base..$old") != 4 || $(git log --format=%s "$base..$old" | grep -c '^fork-patch: ') != 4 ]]; then
+            echo "::error::Expected three brightness commits and one Curve Preview commit above the common upstream base."
             exit 1
           fi
           echo "old=$old" >> "$GITHUB_OUTPUT"
@@ -58,7 +61,7 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
 
-      - name: Reapply the brightness commits
+      - name: Reapply brightness and Curve Preview
         if: steps.refs.outputs.base != steps.refs.outputs.upstream
         env:
           BASE: ${{ steps.refs.outputs.base }}
@@ -66,16 +69,27 @@ jobs:
         run: |
           git rebase --reapply-cherry-picks --empty=stop --onto "$UPSTREAM" "$BASE"
 
-      - name: Verify only the brightness files differ from upstream
+      - name: Verify the brightness and Curve Preview patches separately
         env:
           UPSTREAM: ${{ steps.refs.outputs.upstream }}
         run: |
-          test "$(git rev-list --count "$UPSTREAM..HEAD")" = 3
+          test "$(git rev-list --count "$UPSTREAM..HEAD")" = 4
           git merge-base --is-ancestor "$UPSTREAM" HEAD
-          git diff --no-renames --name-only --exit-code "$UPSTREAM" HEAD -- . \
+          git diff --no-renames --name-only --exit-code "$UPSTREAM" HEAD^ -- . \
             ':(exclude)openpilot/selfdrive/ui/ui_state.py' \
             ':(exclude)openpilot/selfdrive/ui/sunnypilot/ui_state.py' \
             ':(exclude)openpilot/selfdrive/ui/sunnypilot/tests/test_onroad_brightness.py'
+          git diff --no-renames --name-only HEAD^ HEAD > "$RUNNER_TEMP/preview-files"
+          diff -u - "$RUNNER_TEMP/preview-files" <<'EOF'
+          openpilot/common/params_keys.h
+          openpilot/selfdrive/ui/sunnypilot/layouts/settings/models.py
+          openpilot/sunnypilot/modeld_v2/blendful.py
+          openpilot/sunnypilot/modeld_v2/curve_preview.py
+          openpilot/sunnypilot/modeld_v2/modeld.py
+          openpilot/sunnypilot/modeld_v2/tests/test_blendful.py
+          EOF
+          grep -q '"BlendfulCurvePreview"' openpilot/common/params_keys.h
+          grep '\.py$' "$RUNNER_TEMP/preview-files" | xargs python3 -m py_compile
 
       - name: Prepare the device tree and check changed submodule pins
         id: device_tree
