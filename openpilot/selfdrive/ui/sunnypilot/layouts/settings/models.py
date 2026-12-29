@@ -111,6 +111,12 @@ class ModelsLayout(Widget):
                                                  "Requires Blendful, the 2025 Kia EV6 and Sharp Cheddar (November 17, 2026). " +
                                                  "Change while parked. Tested in simulation only. Be ready to steer."),
                                               param="BlendfulCurvePreview")
+    self.personalized_preview_toggle = toggle_item_sp(
+      tr("Personalized Curve Preview"),
+      tr("Experimental. Closed-course testing only. Uses lane width and the planned path to adjust turn-in. " +
+         "Steering activity exceeded the comparison limit in a 42 mph simulation. " +
+         "Switch off to restore original Curve Preview on the next drive."),
+      param="BlendfulPersonalizedPreview")
 
     self.camera_offset = option_item_sp(tr("Adjust Camera Offset"), "CameraOffset", -35, 35,
                                         tr("Virtually shift camera's perspective to move model's center to Left(+ values) or Right (- values)"),
@@ -118,8 +124,8 @@ class ModelsLayout(Widget):
                                         lambda v: f"{v / 100:.2f} m")
 
     self.items = [self.small_model_item, self.big_model_item, self.cancel_download_item, self.download_item, self.refresh_item, self.clear_cache_item,
-                  self.blendful_toggle, self.curve_preview_toggle, self.lane_turn_desire_toggle, self.lane_turn_value_control, self.lagd_toggle, self.delay_control,
-                  self.camera_offset]
+                  self.blendful_toggle, self.curve_preview_toggle, self.personalized_preview_toggle, self.lane_turn_desire_toggle,
+                  self.lane_turn_value_control, self.lagd_toggle, self.delay_control, self.camera_offset]
 
   def _update_lagd_description(self, lagd_toggle: bool):
     desc = tr("Enable this for the car to learn and adapt its steering response time. Disable to use a fixed steering response time. " +
@@ -376,9 +382,14 @@ class ModelsLayout(Widget):
 
     offroad = ui_state.is_offroad()
     preview = ui_state.params.get_bool("BlendfulCurvePreview")
+    personalized = ui_state.params.get_bool("BlendfulPersonalizedPreview")
     supported = ui_state.CP is not None and supports_curve_preview(ui_state.CP.carFingerprint, (ui_state.active_bundle or {}).get("ref", ""))
+    preview_allowed = supported and blendful_allowed and ui_state.params.get_bool("Blendful")
     self.curve_preview_toggle.action_item.set_state(preview)
-    self.curve_preview_toggle.action_item.set_enabled(offroad and (preview or (supported and blendful_allowed and ui_state.params.get_bool("Blendful"))))
+    self.curve_preview_toggle.action_item.set_enabled(offroad and (preview or preview_allowed))
+    self.personalized_preview_toggle.set_visible(preview or personalized)
+    self.personalized_preview_toggle.action_item.set_state(personalized)
+    self.personalized_preview_toggle.action_item.set_enabled(offroad and (personalized or (preview and preview_allowed)))
     self.small_model_item.action_item.set_enabled(offroad)
     self.big_model_item.action_item.set_enabled(offroad)
     self.small_model_item.set_description("" if offroad else tr("Only available when vehicle is off, or always offroad mode is on"))

@@ -27,7 +27,7 @@ def _rate_limit(target: float, k: float, build: float, release: float) -> float:
 
 
 class Blendful:
-  def __init__(self):
+  def __init__(self, *, personalized_preview: bool = False):
     self.lane_width = FirstOrderFilter(LANE_WIDTH_DEFAULT, 10.0, DT_MDL, initialized=False)
     self.line_gone = FirstOrderFilter(np.zeros(2), 2.0, DT_MDL)
     self.line_probs_slow = FirstOrderFilter(np.zeros(2), 3.0, DT_MDL)
@@ -44,7 +44,7 @@ class Blendful:
     self.smooth = 0.0 # smooths the correction target below .53 lat accel
     self.curvature = 0.0
     self.base_curvature = 0.0
-    self.preview = CurvePreview()
+    self.preview = CurvePreview(personalized=personalized_preview)
 
   def update(self, model_output: dict[str, np.ndarray], v_ego: float, active: bool, model_curvature: float,
              enabled: bool = True, curve_preview: bool = False) -> float:
@@ -52,7 +52,7 @@ class Blendful:
     self.model_curvature = model_curvature
     if not enabled:
       if self.curvature or self.trust or self.base_curvature or self.preview.history:
-        self.__init__()
+        self.__init__(personalized_preview=self.preview.personalized)
       return 0.0
     fading = not active or v_ego < MIN_SPEED
     if fading:

@@ -404,7 +404,8 @@ def main(demo=False):
     DH.turn_repulse = min(desire_frames) - 2
   meta_constants = load_meta_constants()
   RELC = RoadEdgeLaneChangeController()
-  blendful = Blendful()
+  # Choose the preview variant at model startup, never partway through a turn.
+  blendful = Blendful(personalized_preview=params.get_bool("BlendfulPersonalizedPreview"))
   blendful_enabled = False
   preview_enabled = False
   turn_clear_pending = False

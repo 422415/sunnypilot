@@ -82,6 +82,73 @@ class TestBlendful(OpenpilotTestCase):
       assert preview.update(frame(k=k, probs=(0.9, 0.5)), 20.0, k, 1.0, False) == 0.0
       assert not preview.history
 
+  def test_personalized_preview_requires_preview_and_survives_blendful_reset(self):
+    original = Blendful()
+    custom = Blendful(personalized_preview=True)
+    assert not original.preview.personalized
+    for bf in (original, custom):
+      drive(bf, 6.0)
+    k = 0.6 / 20.0 ** 2
+    data = frame(k=k)
+    for _ in range(20):
+      assert original.update(data, 20.0, True, k) == custom.update(data, 20.0, True, k)
+    assert not custom.preview.history
+    for _ in range(15):
+      custom.update(data, 20.0, True, k, curve_preview=True)
+    assert custom.preview.history
+    assert custom.update(data, 20.0, True, k, enabled=False, curve_preview=True) == 0.0
+    assert custom.preview.personalized and not custom.preview.history
+
+  def test_preview_uses_the_shape_ahead_and_eases_off(self):
+    v = 20.0
+
+    def entry(direction, later_accel, offset=0.0):
+      preview = CurvePreview(personalized=True)
+      for _ in range(13):
+        preview.update(frame(), v, 0.0, 1.0, False)
+      # Identical near lanes and initial request. Only the later path changes.
+      data = frame(k=direction * 0.6 / v ** 2, plan=direction * offset)
+      data['plan'][0, :, 1] += direction * (later_accel - 0.6) * np.maximum(X - X[10], 0.0) ** 2 / (2 * v ** 2)
+      ramp = np.r_[np.linspace(0.1, 0.8, 15), np.full(60, 0.8)]
+      return np.array([direction * v ** 2 * preview.update(data, v, direction * a / v ** 2, 1.0, False) for a in ramp])
+
+    tight = entry(1, 1.4)
+    np.testing.assert_allclose(tight, entry(-1, 1.4), atol=1e-9)
+    assert max(tight) > max(entry(1, 0.6)) > 0.0
+    assert abs(tight[-1]) < 0.001
+    assert max(entry(1, 1.4, offset=0.42)) <= 0.0
+
+  def test_preview_width_only_softens_the_return_from_inside(self):
+    v = 20.0
+    k = 1.4 / v ** 2
+
+    def settled(width, offset):
+      preview = CurvePreview(personalized=True)
+      data = frame(k=k, plan=offset, width=width)
+      for _ in range(40):
+        correction = preview.update(data, v, k, 1.0, False)
+      return correction * v ** 2
+
+    assert settled(2.9, 0.16) < settled(3.6, 0.16) <= 0.0
+    assert settled(3.6, 0.30) < 0.0
+    assert settled(2.9, -0.15) == settled(3.6, -0.15) > 0.0
+
+  def test_preview_drops_history_on_bad_plan_or_unreliable_lane(self):
+    v = 20.0
+    k = 0.55 / v ** 2
+    bad_plan = frame(k=k)
+    bad_plan['plan'][0, 10, 1] = np.nan
+    for invalid in (bad_plan, frame(k=k, stds=(0.6, 0.1)), frame(k=k, width=2.6)):
+      preview = CurvePreview(personalized=True)
+      for _ in range(13):
+        preview.update(frame(), v, 0.0, 1.0, False)
+      for _ in range(4):
+        preview.update(frame(k=k), v, k, 1.0, False)
+      assert preview.extra > 0.0
+      assert preview.update(invalid, v, k, 1.0, False) == 0.0
+      assert not preview.history
+      assert preview.update(frame(k=k), v, k, 1.0, False) == 0.0
+
   def test_pulls_toward_lane_center(self):
     push = drive(self.bf, 5.0, center=0.5)
     assert push[-1] > 0.02  # + y side, where the lane center is
