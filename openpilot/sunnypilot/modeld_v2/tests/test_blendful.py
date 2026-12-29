@@ -82,28 +82,11 @@ class TestBlendful(OpenpilotTestCase):
       assert preview.update(frame(k=k, probs=(0.9, 0.5)), 20.0, k, 1.0, False) == 0.0
       assert not preview.history
 
-  def test_personalized_preview_requires_preview_and_survives_blendful_reset(self):
-    original = Blendful()
-    custom = Blendful(personalized_preview=True)
-    assert not original.preview.personalized
-    for bf in (original, custom):
-      drive(bf, 6.0)
-    k = 0.6 / 20.0 ** 2
-    data = frame(k=k)
-    for _ in range(20):
-      assert original.update(data, 20.0, True, k) == custom.update(data, 20.0, True, k)
-    assert not custom.preview.history
-    for _ in range(15):
-      custom.update(data, 20.0, True, k, curve_preview=True)
-    assert custom.preview.history
-    assert custom.update(data, 20.0, True, k, enabled=False, curve_preview=True) == 0.0
-    assert custom.preview.personalized and not custom.preview.history
-
   def test_preview_uses_the_shape_ahead_and_eases_off(self):
     v = 20.0
 
     def entry(direction, later_accel, offset=0.0):
-      preview = CurvePreview(personalized=True)
+      preview = CurvePreview()
       for _ in range(13):
         preview.update(frame(), v, 0.0, 1.0, False)
       # Identical near lanes and initial request. Only the later path changes.
@@ -123,7 +106,7 @@ class TestBlendful(OpenpilotTestCase):
     k = 1.4 / v ** 2
 
     def settled(width, offset):
-      preview = CurvePreview(personalized=True)
+      preview = CurvePreview()
       data = frame(k=k, plan=offset, width=width)
       for _ in range(40):
         correction = preview.update(data, v, k, 1.0, False)
@@ -139,7 +122,7 @@ class TestBlendful(OpenpilotTestCase):
     bad_plan = frame(k=k)
     bad_plan['plan'][0, 10, 1] = np.nan
     for invalid in (bad_plan, frame(k=k, stds=(0.6, 0.1)), frame(k=k, width=2.6)):
-      preview = CurvePreview(personalized=True)
+      preview = CurvePreview()
       for _ in range(13):
         preview.update(frame(), v, 0.0, 1.0, False)
       for _ in range(4):

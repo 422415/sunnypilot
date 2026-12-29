@@ -19,8 +19,7 @@ def _weight(x: float) -> float:
 
 
 class CurvePreview:
-  def __init__(self, *, personalized: bool = False):
-    self.personalized = personalized
+  def __init__(self):
     self.history: list[tuple[float, float]] = []  # unmodified lateral acceleration, lane center (m)
     self.entry = 0.0  # filtered entry correction, m/s²
     self.extra = 0.0  # m/s²
@@ -39,16 +38,14 @@ class CurvePreview:
     lines = output['lane_lines'][0, 1:3, :, 0]
     center = lines.mean(axis=0)
     accel = curvature * speed ** 2
-    if not math.isfinite(accel) or not np.isfinite(center).all():
+    # A high raw probability can coexist with an uncertain boundary. Check both
+    # at the same distance Blendful uses to assess its lane lines.
+    stds = output['lane_lines_stds'][0, 1:3, :, 0]
+    width = float(lines[1, 0] - lines[0, 0])
+    if (not math.isfinite(accel) or not np.isfinite(center).all() or not 2.8 <= width <= 4.5 or
+        not all(np.interp(0.75 * speed, ModelConstants.X_IDXS, std) < 0.6 for std in stds)):
       self.reset()
       return 0.0
-    width = float(lines[1, 0] - lines[0, 0])
-    if self.personalized:
-      # Check both boundaries at the same distance Blendful uses for lane confidence.
-      stds = output['lane_lines_stds'][0, 1:3, :, 0]
-      if not 2.8 <= width <= 4.5 or not all(np.interp(0.75 * speed, ModelConstants.X_IDXS, std) < 0.6 for std in stds):
-        self.reset()
-        return 0.0
 
     hist = self.history
     hist.append((accel, float(center[0])))
@@ -71,17 +68,6 @@ class CurvePreview:
     direction = math.copysign(1.0, accel)
     road = _weight((direction * near - 0.10) / 0.25)
     turn = direction * demand
-    lead = min(0.095, max(0.0, direction * (0.50 * (demand - previous) + 0.07 * (far - near))))
-
-    if not self.personalized:
-      # Preserve the original Curve Preview for existing installations.
-      rise = road * _weight((turn - 0.32) / 0.15) * _weight((0.76 - turn) / 0.18)
-      hold = road * _weight((turn - 0.55) / 0.21)
-      lead *= _weight((0.30 + direction * projected) / 0.15)
-      error = 0.65 * (y1 - 0.5 * demand * PREVIEW_TIME ** 2) + 0.35 * projected
-      target = direction * rise * lead + hold * np.clip(0.60 * error, -0.14, 0.15)
-      self.extra += float(np.clip(0.38 * (np.clip(target, -0.15, 0.15) - self.extra), -0.018, 0.018))
-      return self.extra / speed ** 2
 
     # Estimate the turn at 2.2 s using the change in path slope. Only
     # scale the correction after the near lane confirms the turn direction.
@@ -100,6 +86,7 @@ class CurvePreview:
     forecast = direction * (np.interp(x1, ModelConstants.X_IDXS, center) - p1)
     room = _weight((min(direction * projected, forecast) + 0.28) / 0.12)
     rise = _weight((turn - 0.32 + 0.045 * bend) / 0.11) * _weight((0.65 - turn) / 0.10)
+    lead = min(0.095, max(0.0, direction * (0.50 * (demand - previous) + 0.07 * (far - near))))
     entry = direction * road * rise * lead * room * (0.80 + 0.20 * bend)
 
     # Recover more of the entry boost on gentler bends. When the predicted
