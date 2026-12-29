@@ -10,6 +10,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.test import OpenpilotTestCase
 from openpilot.sunnypilot.modeld_v2.blendful import Blendful
 from openpilot.sunnypilot.modeld_v2.constants import ModelConstants
+from openpilot.sunnypilot.modeld_v2.curve_preview import CurvePreview, SHARP_CHEDDAR_REF, supports_curve_preview
 
 X = np.array(ModelConstants.X_IDXS)
 BUILD, RELEASE = 0.5, 2.0
@@ -43,6 +44,93 @@ class TestBlendful(OpenpilotTestCase):
     push = drive(self.bf, 5.0)
     assert self.bf.trust > 0.9
     assert np.abs(push).max() < 1e-3
+
+  def test_preview_is_specific_to_the_replayed_car_and_model(self):
+    assert supports_curve_preview("KIA_EV6_2025", SHARP_CHEDDAR_REF)
+    assert not supports_curve_preview("KIA_EV6", SHARP_CHEDDAR_REF)
+    assert not supports_curve_preview("KIA_EV6_2025", "")
+
+  def test_preview_entry_and_return_to_blendful(self):
+    v = 20.0  # about 45 mph
+    for direction in (-1, 1):
+      standard, preview = Blendful(), Blendful()
+      for bf in (standard, preview):
+        drive(bf, 6.0)
+      pushes = []
+      for accel in [0.0] * 13 + list(np.linspace(0.1, 0.6, 10)) + [0.6] * 6:
+        k = direction * accel / v ** 2
+        data = frame(k=k)
+        stock = standard.update(data, v, True, k)
+        actual = preview.update(data, v, True, k, curve_preview=True)
+        assert stock == preview.base_curvature
+        pushes.append(direction * actual * v ** 2)
+      assert max(pushes) > 0.03
+      assert np.max(np.diff(pushes)) <= BUILD * DT_MDL + 1e-9
+      assert np.min(np.diff(pushes)) >= -RELEASE * DT_MDL - 1e-9
+      for _ in range(6):
+        assert standard.update(data, v, True, k) == preview.update(data, v, True, k, curve_preview=False)
+      assert not preview.preview.history
+
+  def test_preview_yields_when_already_inside_or_lines_fade(self):
+    preview = CurvePreview()
+    k = 0.5 / 20.0 ** 2
+    for offset in (-0.35, 0.0):
+      for _ in range(13):
+        preview.update(frame(center=offset), 20.0, 0.0, 1.0, False)
+      out = [preview.update(frame(k=k, center=offset), 20.0, k, 1.0, False) for _ in range(4)]
+      assert (max(out) > 0.0) == (offset == 0.0)
+      assert preview.update(frame(k=k, probs=(0.9, 0.5)), 20.0, k, 1.0, False) == 0.0
+      assert not preview.history
+
+  def test_preview_uses_the_shape_ahead_and_eases_off(self):
+    v = 20.0
+
+    def entry(direction, later_accel, offset=0.0):
+      preview = CurvePreview()
+      for _ in range(13):
+        preview.update(frame(), v, 0.0, 1.0, False)
+      # Identical near lanes and initial request. Only the later path changes.
+      data = frame(k=direction * 0.6 / v ** 2, plan=direction * offset)
+      data['plan'][0, :, 1] += direction * (later_accel - 0.6) * np.maximum(X - X[10], 0.0) ** 2 / (2 * v ** 2)
+      ramp = np.r_[np.linspace(0.1, 0.8, 15), np.full(60, 0.8)]
+      return np.array([direction * v ** 2 * preview.update(data, v, direction * a / v ** 2, 1.0, False) for a in ramp])
+
+    tight = entry(1, 1.4)
+    np.testing.assert_allclose(tight, entry(-1, 1.4), atol=1e-9)
+    assert max(tight) > max(entry(1, 0.6)) > 0.0
+    assert abs(tight[-1]) < 0.001
+    assert max(entry(1, 1.4, offset=0.42)) <= 0.0
+
+  def test_preview_width_only_softens_the_return_from_inside(self):
+    v = 20.0
+    k = 1.4 / v ** 2
+
+    def settled(width, offset):
+      preview = CurvePreview()
+      data = frame(k=k, plan=offset, width=width)
+      for _ in range(40):
+        correction = preview.update(data, v, k, 1.0, False)
+      return correction * v ** 2
+
+    assert settled(2.9, 0.16) < settled(3.6, 0.16) <= 0.0
+    assert settled(3.6, 0.30) < 0.0
+    assert settled(2.9, -0.15) == settled(3.6, -0.15) > 0.0
+
+  def test_preview_drops_history_on_bad_plan_or_unreliable_lane(self):
+    v = 20.0
+    k = 0.55 / v ** 2
+    bad_plan = frame(k=k)
+    bad_plan['plan'][0, 10, 1] = np.nan
+    for invalid in (bad_plan, frame(k=k, stds=(0.6, 0.1)), frame(k=k, width=2.6)):
+      preview = CurvePreview()
+      for _ in range(13):
+        preview.update(frame(), v, 0.0, 1.0, False)
+      for _ in range(4):
+        preview.update(frame(k=k), v, k, 1.0, False)
+      assert preview.extra > 0.0
+      assert preview.update(invalid, v, k, 1.0, False) == 0.0
+      assert not preview.history
+      assert preview.update(frame(k=k), v, k, 1.0, False) == 0.0
 
   def test_pulls_toward_lane_center(self):
     push = drive(self.bf, 5.0, center=0.5)

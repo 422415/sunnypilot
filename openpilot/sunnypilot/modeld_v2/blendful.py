@@ -9,6 +9,7 @@ import numpy as np
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL
 from openpilot.sunnypilot.modeld_v2.constants import ModelConstants
+from openpilot.sunnypilot.modeld_v2.curve_preview import CurvePreview
 
 LANE_WIDTH_DEFAULT = 3.6  # m
 LANE_WIDTH_CLIP = (2.8, 4.5)  # m
@@ -19,6 +20,10 @@ LINE_STD = (0.2, 0.6)
 POINT_STD = 0.1
 YIELD = (0.2, 0.45)
 X_IDXS = np.array(ModelConstants.X_IDXS)
+
+
+def _rate_limit(target: float, k: float, build: float, release: float) -> float:
+  return float(np.clip(target, max(k - release, -build) if k > 0 else k - build, min(k + release, build) if k < 0 else k + build))
 
 
 class Blendful:
@@ -38,12 +43,15 @@ class Blendful:
     self.model_curvature = 0.0
     self.smooth = 0.0 # smooths the correction target below .53 lat accel
     self.curvature = 0.0
+    self.base_curvature = 0.0
+    self.preview = CurvePreview()
 
-  def update(self, model_output: dict[str, np.ndarray], v_ego: float, active: bool, model_curvature: float, enabled: bool = True) -> float:
+  def update(self, model_output: dict[str, np.ndarray], v_ego: float, active: bool, model_curvature: float,
+             enabled: bool = True, curve_preview: bool = False) -> float:
     self.l_prob = self.r_prob = 0.0
     self.model_curvature = model_curvature
     if not enabled:
-      if self.curvature or self.trust:
+      if self.curvature or self.trust or self.base_curvature or self.preview.history:
         self.__init__()
       return 0.0
     fading = not active or v_ego < MIN_SPEED
@@ -56,8 +64,20 @@ class Blendful:
     target = self.smooth = self.smooth + (target - self.smooth) * DT_MDL / (DT_MDL + np.interp(abs(model_curvature) * v_ego ** 2, [0.18, 0.53], [0.5, 0.0]))
     build = 0.5 / max(v_ego, 1.0) ** 2 * DT_MDL  # jerk over 1 second
     release = (0.5 if fading else 2.0) / max(v_ego, 1.0) ** 2 * DT_MDL  # lets go fast, but past zero it builds like any other pull
-    k = self.curvature
-    self.curvature = float(np.clip(target, max(k - release, -build) if k > 0 else k - build, min(k + release, build) if k < 0 else k + build))
+    # Keep the original correction independent so preview never feeds its own acceleration history.
+    previous = self.base_curvature
+    self.base_curvature = _rate_limit(target, previous, build, release)
+    extra = 0.0
+    if curve_preview and not fading:
+      extra = self.preview.update(model_output, v_ego, model_curvature + self.base_curvature, self.trust, self.going_around)
+    elif self.preview.history:
+      self.preview.reset()
+
+    # The combined output, including the return to normal Blendful, obeys the same rate limits.
+    if extra or self.curvature != previous:
+      self.curvature = _rate_limit(self.base_curvature + extra, self.curvature, build, release)
+    else:
+      self.curvature = self.base_curvature
     return self.curvature
 
   def _target(self, model_output: dict[str, np.ndarray], v_ego: float, model_curvature: float) -> float:

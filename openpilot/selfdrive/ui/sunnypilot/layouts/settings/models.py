@@ -9,6 +9,7 @@ import time
 import raylib_nb as rl
 
 from openpilot.cereal import custom
+from openpilot.sunnypilot.modeld_v2.curve_preview import supports_curve_preview
 from openpilot.sunnypilot.models.helpers import ACTIVE_BUNDLE_KEYS, get_selected_bundle, resolve_bundle_by_ref
 from openpilot.common.constants import CV
 from openpilot.selfdrive.ui.ui_state import device, ui_state
@@ -105,6 +106,11 @@ class ModelsLayout(Widget):
     self._blendful_desc = tr("Adds a gentle nudge toward lane center on top of the model's own steering, stronger when lane lines are clear." +
                              " Yields around obstacles. Not available with the Default model.")
     self.blendful_toggle = toggle_item_sp(tr("Blendful (Alpha)"), self._blendful_desc, param="Blendful")
+    self.curve_preview_toggle = toggle_item_sp(tr("Curve Preview (Experimental)"),
+                                              tr("Closed-course testing only. Uses lane width and the planned path to adjust turn-in from 40 to 74 mph. " +
+                                                 "Requires Blendful, the 2025 Kia EV6 and Sharp Cheddar (November 17, 2026). " +
+                                                 "Steering activity exceeded the comparison limit in a 42 mph simulation. Change while parked."),
+                                              param="BlendfulCurvePreview")
 
     self.camera_offset = option_item_sp(tr("Adjust Camera Offset"), "CameraOffset", -35, 35,
                                         tr("Virtually shift camera's perspective to move model's center to Left(+ values) or Right (- values)"),
@@ -112,7 +118,7 @@ class ModelsLayout(Widget):
                                         lambda v: f"{v / 100:.2f} m")
 
     self.items = [self.small_model_item, self.big_model_item, self.cancel_download_item, self.download_item, self.refresh_item, self.clear_cache_item,
-                  self.blendful_toggle, self.lane_turn_desire_toggle, self.lane_turn_value_control, self.lagd_toggle, self.delay_control,
+                  self.blendful_toggle, self.curve_preview_toggle, self.lane_turn_desire_toggle, self.lane_turn_value_control, self.lagd_toggle, self.delay_control,
                   self.camera_offset]
 
   def _update_lagd_description(self, lagd_toggle: bool):
@@ -369,6 +375,10 @@ class ModelsLayout(Widget):
       self._set_item_note(self.download_item, note)
 
     offroad = ui_state.is_offroad()
+    preview = ui_state.params.get_bool("BlendfulCurvePreview")
+    supported = ui_state.CP is not None and supports_curve_preview(ui_state.CP.carFingerprint, (ui_state.active_bundle or {}).get("ref", ""))
+    self.curve_preview_toggle.action_item.set_state(preview)
+    self.curve_preview_toggle.action_item.set_enabled(offroad and (preview or (supported and blendful_allowed and ui_state.params.get_bool("Blendful"))))
     self.small_model_item.action_item.set_enabled(offroad)
     self.big_model_item.action_item.set_enabled(offroad)
     self.small_model_item.set_description("" if offroad else tr("Only available when vehicle is off, or always offroad mode is on"))
